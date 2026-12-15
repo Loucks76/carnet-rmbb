@@ -1,0 +1,120 @@
+// Branchement du carnet sur Supabase : connexion, données, fichiers. L'application ne démarre qu'une fois la personne connectée.
+(() => {
+  const C = window.RMBB_CONFIG, sb = window.supabase.createClient(C.url, C.key, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
+  const R = (window.RMBB = { me: null }), esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  const uuid = () => crypto.randomUUID();
+
+  // ---------- données ----------
+  const subs = new Map();
+  async function rowsOf(col) {
+    const out = []; for (let from = 0; ; from += 1000) { const { data, error } = await sb.from("docs").select("id,data").eq("col", col).order("id").range(from, from + 999); if (error) throw error; out.push(...data); if (data.length < 1000) return out; }
+  }
+  const snap = (rows) => ({ metadata: { fromCache: false }, docs: rows.map((r) => ({ id: r.id, data: () => r.data })) });
+  function refresh(col, wait = 80) {
+    const s = subs.get(col); if (!s) return; clearTimeout(s.timer);
+    s.timer = setTimeout(async () => { const n = ++s.n; try { const r = await rowsOf(col); if (n === s.n) s.l.forEach((x) => x.cb(snap(r))); } catch (e) { if (n === s.n) s.l.forEach((x) => { if (!x.ok) x.er?.(e); }); } }, wait);
+  }
+  const check = ({ error }) => { if (error) throw error; };
+  const db = {
+    collection: (col) => ({
+      onSnapshot(cb, er) {
+        if (!subs.has(col)) subs.set(col, { l: new Set(), n: 0, timer: 0 });
+        const s = subs.get(col), x = { cb: (v) => { x.ok = true; cb(v); }, er, ok: false }; s.l.add(x); refresh(col, 0);
+        return () => s.l.delete(x);
+      },
+      async add(data) { const id = uuid().replace(/-/g, "").slice(0, 20); await db.doc(col + "/" + id).set(data); return { id }; },
+    }),
+    doc: (path) => {
+      const z = path.lastIndexOf("/"), col = path.slice(0, z), id = path.slice(z + 1);
+      return {
+        async set(data) { data = JSON.parse(JSON.stringify(data)); check(R.me.role === "joueuse" ? await sb.from("docs").insert({ col, id, data }) : await sb.from("docs").upsert({ col, id, data })); refresh(col); },
+        async delete() { check(await sb.from("docs").delete().eq("col", col).eq("id", id)); refresh(col); },
+      };
+    },
+  };
+  function live() {
+    sb.channel("carnet").on("postgres_changes", { event: "*", schema: "public", table: "docs" }, (p) => refresh((p.new && p.new.col) || (p.old && p.old.col), 250)).subscribe();
+    let hid = 0; document.addEventListener("visibilitychange", () => { if (document.hidden) hid = Date.now(); else if (Date.now() - hid > 20000) for (const c of subs.keys()) refresh(c); });
+  }
+
+  // ---------- fichiers ----------
+  // Un fichier est désigné par « casier/chemin » ; l'adresse réelle est signée par le serveur et expire.
+  const BLANK = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", urls = new Map(), wait = new Set(); let sTimer = 0;
+  const cut = (id) => { const i = id.indexOf("/"); return [id.slice(0, i), id.slice(i + 1)]; };
+  const known = (id) => { const u = urls.get(id); return u && u.t > Date.now() ? u.u : ""; };
+  async function sign(ids) {
+    const by = {}; for (const id of ids) { const [b, p] = cut(id); if (b === "medias" || b === "documents") (by[b] = by[b] || []).push(p); }
+    for (const b in by) { const { data } = await sb.storage.from(b).createSignedUrls(by[b], 6 * 3600); (data || []).forEach((x) => { if (x.signedUrl) urls.set(b + "/" + x.path, { u: x.signedUrl, t: Date.now() + 5 * 3600e3 }); }); }
+  }
+  R.src = (id) => {
+    if (!id) return ""; if (id.startsWith("data:")) return id; const u = known(id); if (u) return u;
+    wait.add(id); clearTimeout(sTimer); sTimer = setTimeout(async () => { const l = [...wait]; wait.clear(); try { await sign(l); } catch {} l.forEach(show); }, 30); return BLANK + "#" + id;
+  };
+  function show(id) { const u = known(id); if (u) document.querySelectorAll("img,video").forEach((e) => { const s = e.getAttribute("src") || "", k = BLANK + "#" + id; if (s === k || s.startsWith(k + "#")) e.setAttribute("src", u + s.slice(k.length)); }); }
+  R.url = async (id) => { if (!id || id.startsWith("data:")) return id; if (!known(id)) await sign([id]); const u = known(id); if (!u) throw new Error("fichier"); return u; };
+  const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "application/pdf": "pdf", "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm" };
+  async function put(bucket, dir, blob) {
+    const ext = EXT[blob.type]; if (!ext) throw { code: "unsupported_type", message: "ce type de fichier n'est pas accepté." };
+    const path = dir + uuid() + "." + ext; check(await sb.storage.from(bucket).upload(path, blob, { contentType: blob.type, cacheControl: "31536000" })); return bucket + "/" + path;
+  }
+  const assets = {
+    async upload(blob, o = {}) { const b = o.type && !blob.type ? new Blob([blob], { type: o.type }) : blob; return { id: await put(o.box === "documents" ? "documents" : "medias", o.box === "documents" ? "staff/" : "", b), sizeBytes: b.size, contentType: b.type }; },
+    async delete(id) { const [b, p] = cut(id); if (b === "medias" || b === "documents") check(await sb.storage.from(b).remove([p])); },
+  };
+  window.claude = { use: async (n) => (n === "db" ? db : n === "assets" && R.me && R.me.role === "staff" ? assets : null) };
+
+  // ---------- joueuse ----------
+  R.code = async () => { const { data } = await sb.rpc("mon_code"); return data || ""; };
+  R.deposer = async (file, type, kind) => { const id = await put("documents", R.me.uid + "/", file); const { error } = await sb.rpc("deposer", { p_fichier: id, p_nom: file.name.replace(/\.\w{2,5}$/, ""), p_taille: file.size, p_type: type, p_demande: kind }); if (error) { sb.storage.from("documents").remove([cut(id)[1]]); throw error; } refresh("codes/docs/items", 0); };
+  R.retirer = async (id) => { check(await sb.rpc("retirer", { p_fichier: id })); try { await assets.delete(id); } catch {} refresh("codes/docs/items", 0); };
+
+  // ---------- comptes ----------
+  R.profils = async () => { const { data, error } = await sb.from("profils").select("uid,role,adm,n,tm,login").order("n"); if (error) throw error; return data; };
+  R.acces = async (body) => { const { data, error } = await sb.functions.invoke("acces", { body }); if (error) { let m = ""; try { m = (await error.context.json()).error; } catch {} throw { msg: m || "l'opération a échoué, réessaie" }; } return data; };
+  R.motDePasse = async (p) => check(await sb.auth.updateUser({ password: p }));
+  R.sortir = async () => { try { localStorage.removeItem("carnet:joueuse"); } catch {} try { await sb.auth.signOut({ scope: "local" }); } catch {} location.reload(); };
+  // Reprise d'une sauvegarde : envoi des fichiers puis des données
+  R.reprendre = async (file, say) => {
+    const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer), files = new Map(), td = new TextDecoder(); let o = 0;
+    while (o + 30 < buf.length && dv.getUint32(o, true) === 0x04034b50) { const size = dv.getUint32(o + 18, true), nl = dv.getUint16(o + 26, true), el = dv.getUint16(o + 28, true), a = o + 30 + nl + el; files.set(td.decode(buf.subarray(o + 30, o + 30 + nl)), buf.subarray(a, a + size)); o = a + size; }
+    if (!files.has("donnees.json")) throw { msg: "Ce fichier n'est pas une sauvegarde du carnet." };
+    const head = JSON.parse(td.decode(files.get("donnees.json"))); if (head.app !== "carnet-rmbb") throw { msg: "Ce fichier n'est pas une sauvegarde du carnet." };
+    const mine = new Set((head.data["codes/docs/items"] || []).flatMap((d) => (d.data.files || []).map((f) => f.id))), map = {}; let bad = 0;
+    for (const [i, f] of head.files.entries()) { say(`Fichier ${i + 1} sur ${head.files.length}…`); try { map[f.id] = await put(mine.has(f.id) ? "documents" : "medias", mine.has(f.id) ? "staff/" : "", new Blob([files.get(f.name)], { type: f.type })); } catch { bad++; } }
+    let txt = JSON.stringify(head.data); for (const k in map) txt = txt.split('"' + k + '"').join('"' + map[k] + '"');
+    const data = JSON.parse(txt), rows = []; for (const col in data) for (const d of data[col]) { let v = d.data; if (col === "codes" && d.id === "staff") v = { on: false, list: (v.list || []).map((p) => ({ n: p.n })) }; rows.push({ col, id: d.id, data: v }); }
+    for (let i = 0; i < rows.length; i += 50) { say(`Données : ${Math.min(i + 50, rows.length)} sur ${rows.length}…`); check(await sb.from("docs").upsert(rows.slice(i, i + 50))); }
+    return { n: rows.length, f: head.files.length - bad, bad };
+  };
+
+  // ---------- connexion ----------
+  let EN = false; try { EN = localStorage.getItem("carnet:langue") === "en"; } catch {}
+  const L = (fr, en) => (EN ? en : fr), slug = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim().replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "");
+  function login(msg) {
+    document.getElementById("login")?.remove(); const d = document.createElement("div"); d.className = "lock"; d.id = "login";
+    d.innerHTML = `<form class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${L("Bienvenue", "Welcome")}</h2>
+      <div class="field"><label for="lg-n">${L("Identifiant", "User name")}</label><input id="lg-n" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${L("prénom.nom", "first.last")}"></div>
+      <div class="field"><label for="lg-p">${L("Code", "Code")}</label><input id="lg-p" type="password" autocomplete="current-password"></div>
+      <div class="error" ${msg ? "" : "hidden"} role="alert">${esc(msg || "")}</div><button class="btn primary">${L("Entrer", "Sign in")}</button>
+      <div class="sub" style="margin:0">${L("Code oublié ? Demande-en un nouveau à ton coach.", "Forgot your code? Ask your coach for a new one.")}</div>
+      <div class="lang"><button type="button" data-l="fr" aria-pressed="${!EN}">Français</button><button type="button" data-l="en" aria-pressed="${EN}">English</button></div></form>`;
+    document.body.appendChild(d); document.documentElement.lang = EN ? "en" : "fr";
+    d.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { EN = b.dataset.l === "en"; try { localStorage.setItem("carnet:langue", EN ? "en" : "fr"); } catch {} login(); }));
+    const f = d.querySelector("form"), err = d.querySelector(".error");
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const b = f.querySelector(".primary"), n = f.querySelector("#lg-n").value.trim(), p = f.querySelector("#lg-p").value; if (!n || !p) return; b.disabled = true;
+      const { error } = await sb.auth.signInWithPassword({ email: n.includes("@") ? n.toLowerCase() : slug(n) + "@" + C.domaine, password: p });
+      if (error) { b.disabled = false; err.hidden = false; err.textContent = error.status === 429 ? L("Trop d'essais. Patiente quelques minutes.", "Too many attempts. Wait a few minutes.") : error.status === 400 ? L("Identifiant ou code incorrect.", "Wrong user name or code.") : L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."); return; }
+      start();
+    };
+  }
+  async function start() {
+    const { data } = await sb.auth.getSession(); if (!data.session) return login();
+    const { data: p, error } = await sb.from("profils").select("uid,role,adm,n,tm,login").eq("uid", data.session.user.id).maybeSingle();
+    if (error) return login(L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."));
+    if (!p) { await sb.auth.signOut({ scope: "local" }); return login(L("Ce compte n'a pas encore d'accès au carnet.", "This account has no access yet.")); }
+    R.me = p; document.getElementById("login")?.remove(); live();
+    const a = document.createElement("script"); a.textContent = document.getElementById("app").textContent; document.body.appendChild(a);
+  }
+  start();
+})();
