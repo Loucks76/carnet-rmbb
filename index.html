@@ -4973,8 +4973,8 @@ ${text ? "\nTexte du PDF :\n" + text.slice(0, 60000) : ""}`;
   }
 
   function renderTeams() {
-    let html = `<div class="actions" style="margin-block: 6px 4px">${state.teams.length ? "" : `<button class="btn" id="add-team">+ Ajouter une équipe</button>`}${state.mode === "db" && state.teams.length ? `${state.who ? `<button class="btn" data-mycode>🔒 Changer mon code</button>` : ""}${canManage() ? `<button class="btn" data-codes>🔑 Comptes</button>` : ""}<button class="btn" data-contacts>☎️ Contacts</button><button class="btn" data-docs>📁 Documents des joueuses</button>${canManage() ? `<button class="btn" data-save>💾 Sauvegarde</button>` : ""}` : ""}</div>`;
-    if (!state.teams.length) return html + `<div class="empty" style="margin-top:12px"><strong>Aucune équipe</strong>Crée les équipes ou groupes que tu entraînes.</div>`;
+    let html = `<div class="actions" style="margin-block: 6px 4px">${state.teams.length ? "" : `<button class="btn" id="add-team">+ Ajouter une équipe</button>`}${state.mode === "db" ? `${state.who ? `<button class="btn" data-mycode>🔒 Changer mon code</button>` : ""}${canManage() ? `<button class="btn" data-codes>🔑 Comptes</button>` : ""}<button class="btn" data-contacts>☎️ Contacts</button><button class="btn" data-docs>📁 Documents des joueuses</button>${canManage() ? `<button class="btn" data-save>💾 Sauvegarde</button>` : ""}` : ""}</div>`;
+    if (!state.teams.length) return html + `<div class="empty" style="margin-top:12px"><strong>Aucune équipe</strong>Pour reprendre tes données, touche « 🔑 Comptes » puis « Importer une sauvegarde », tout en bas.</div>`;
     html += `<div class="section-title">${state.teams.length > 1 ? "Mes équipes" : "Mon équipe"}</div><div class="list">`;
     for (const t of sortedTeams()) {
       const ss = state.sessions.filter((s) => s.teamId === t.id && inSeason(s) && !isMuscu(s) && !isMatch(s) && !isVideo(s));
