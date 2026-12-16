@@ -67,6 +67,7 @@
   R.code = async () => { const { data } = await sb.rpc("mon_code"); return data || ""; };
   R.deposer = async (file, type, kind) => { const id = await put("documents", R.me.uid + "/", file); const { error } = await sb.rpc("deposer", { p_fichier: id, p_nom: file.name.replace(/\.\w{2,5}$/, ""), p_taille: file.size, p_type: type, p_demande: kind }); if (error) { sb.storage.from("documents").remove([cut(id)[1]]); throw error; } refresh("codes/docs/items", 0); };
   R.retirer = async (id) => { check(await sb.rpc("retirer", { p_fichier: id })); try { await assets.delete(id); } catch {} refresh("codes/docs/items", 0); };
+  R.telephone = async (t) => { check(await sb.rpc("mon_telephone", { p_tel: t })); refresh("codes/tel/items", 0); };
 
   // ---------- comptes ----------
   R.profils = async () => { const { data, error } = await sb.from("profils").select("uid,role,adm,n,tm,login").order("n"); if (error) throw error; return data; };
