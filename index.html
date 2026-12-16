@@ -360,6 +360,14 @@ svg.court { display: block; width: 100%; height: auto; border-radius: 10px; }
 .av.sm { width: 20px; height: 20px; font-size: .6rem; vertical-align: -5px; margin-right: 2px; }
 .roster .rp .ph { width: auto; padding: 0 6px; border-radius: 999px; font-size: .85rem; }
 .indiv-head { display: flex; align-items: center; gap: 12px; margin: 4px 0 6px; }
+.plist { grid-column: 1 / -1; margin-top: 10px; border-top: 1px solid var(--line); }
+.prow { border-bottom: 1px solid var(--line); }
+.prow-h { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 8px 4px; border: 0; background: transparent; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.prow-h > span:not(.av) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.prow-h .av { width: 44px; height: 44px; flex: none; font-size: .95rem; }
+.prow-c { width: 9px; height: 9px; flex: none; margin: 0 8px 4px 0; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.prow.on .prow-c { transform: rotate(225deg); margin-bottom: -4px; }
+.prow-b { display: flex; flex-direction: column; gap: 14px; padding: 4px 4px 16px; }
 .roster-add { display: flex; gap: 8px; } .roster-add input { flex: 1; min-width: 0; }
 .seg2.wide { display: grid; width: 100%; }
 :root { --t-col: #1f5fc4; --t-ind: #d2561b; --t-mus: #149a6b; --t-mat: #8b4fc9; }
@@ -5014,7 +5022,7 @@ ${text ? "\nTexte du PDF :\n" + text.slice(0, 60000) : ""}`;
       html += `<div class="card team${(t.players || []).length ? " full" : ""}"><button class="t-head" data-team="${esc(t.id)}" aria-label="Modifier l'équipe ${esc(t.name)}">
         <span class="t-id">${teamLogo(t)}<span><span class="who">${esc(t.name)}</span>${t.level ? ` <span class="meta">· ${esc(t.level)}</span>` : ""}<br><span class="meta">${(t.players || []).length ? `Effectif : ${t.players.length} · ` : ""}${meta}</span></span></span>
         <span class="side" style="grid-row:auto">${spark(ss)}</span>
-        </button>${(t.players || []).length ? `<div class="squad">${t.players.map((p, i) => `<button type="button" data-player="${i}" data-pteam="${esc(t.id)}">${avatar(p)}${esc(pName(p))}</button>`).join("")}</div><div class="squad-tip">Touche une joueuse pour voir ses heures et sa présence.</div>` : ""}
+        </button>${(t.players || []).length ? `<div class="plist">${t.players.map((p, i) => { const on = state.plRow === t.id + "|" + norm(pName(p)); return `<div class="prow${on ? " on" : ""}"><button type="button" class="prow-h" data-player="${i}" data-pteam="${esc(t.id)}" aria-expanded="${on}">${avatar(p)}<span>${esc(pName(p))}</span><i class="prow-c" aria-hidden="true"></i></button>${on ? `<div class="prow-b">${playerBody(t, p)}</div>` : ""}</div>`; }).join("")}</div><div class="squad-tip">Touche une joueuse pour voir ses heures et sa présence.</div>` : ""}
         <div class="actions team-act"><button type="button" class="btn" data-team="${esc(t.id)}">✏️ Nom, logo et couleur</button>${canManage() ? `<button type="button" class="btn" data-archive="${esc(t.id)}">📦 Archiver la saison</button>` : ""}</div>
       </div>`;
     }
@@ -5227,10 +5235,9 @@ ${text ? "\nTexte du PDF :\n" + text.slice(0, 60000) : ""}`;
     r.missed.sort((a, b) => b.date.localeCompare(a.date));
     return r;
   }
-  function playerView(team, p) {
+  function playerBody(team, p) {
     const name = pName(p), r = playerStats(team, name), se = (n) => `${n} séance${n > 1 ? "s" : ""}`, mt = (n) => `${n} match${n > 1 ? "s" : ""}`;
-    openSheet(`<div class="pl-top">${avatar(p, "big")}<div><h2>${esc(name)}</h2><div class="sub" style="margin:0">${esc(team.name)}</div></div></div>
-      ${!r.planned && !r.by.mat.n ? `<div class="empty">Aucune séance passée pour l'instant. Les heures se remplissent au fil des entraînements.</div>` : `
+    return `${!r.planned && !r.by.mat.n ? `<div class="empty">Aucune séance passée pour l'instant. Les heures se remplissent au fil des entraînements.</div>` : `
       <div class="pl-kpi"><div><span>Charge de travail</span><b>${fmtMin(r.min)}</b><span>${se(r.present)}${r.by.mat.n ? ` + ${mt(r.by.mat.n)}` : ""}</span></div>
         <div><span>Présence aux séances</span><b>${r.pres} %</b><div class="pl-meter" role="img" aria-label="Présence ${r.pres} %"><i style="width:${r.pres}%"></i></div><span>${r.present} sur ${se(r.planned)}</span></div></div>
       <div class="field"><span class="lbl">Répartition du temps</span>
@@ -5238,9 +5245,7 @@ ${text ? "\nTexte du PDF :\n" + text.slice(0, 60000) : ""}`;
         <div class="pl-rows">${T_TYPES.map(([k, l]) => `<div><i style="background:var(--t-${k})"></i><div>${l} <small>· ${(k === "mat" ? mt : se)(r.by[k].n)}</small></div><span>${fmtMin(r.by[k].min)}</span><b>${r.by[k].pct} %</b></div>`).join("")}</div></div>
       ${r.missed.length ? `<div class="field"><span class="lbl">Absences</span><div class="sub" style="margin:0 0 6px">${ATT.slice(1).map(([k, l]) => [r.missed.filter((s) => attOf(s, name).st === k).length, l.toLowerCase()]).filter(([n]) => n).map(([n, l]) => `${l} : ${n}`).join(" · ")}</div><div>${r.missed.map((s) => `${esc(fmtDay(s.date))} · ${esc(sTitle(s))} · <b>${esc(attLabel(attOf(s, name)))}</b>`).join("<br>")}</div></div>` : ""}
       ${r.noRoll ? `<div class="sub" style="margin:0">Présences pas encore validées sur ${se(r.noRoll)} : elle y est comptée présente. Ouvre la séance et touche « Valider les présences » pour corriger.</div>` : ""}`}
-      <div class="actions"><button type="button" class="btn" id="pl-docs">📁 Documents (${docFiles(team.id, name).length})</button><button type="button" class="btn" id="pl-close">Fermer</button></div>`);
-    $("#pl-docs").onclick = () => docSheet(team.id, name);
-    $("#pl-close").onclick = closeModal;
+      <div class="actions"><button type="button" class="btn" data-pdocs="${esc(name)}" data-pteam="${esc(team.id)}">📁 Documents (${docFiles(team.id, name).length})</button></div>`;
   }
   function muscuView(s) {
     openSheet(`
@@ -6224,7 +6229,12 @@ ${text ? "\nTexte du PDF :\n" + text.slice(0, 60000) : ""}`;
     const fl = e.target.closest("[data-fill]"); if (fl) { const x = state.sessions.find((y) => y.id === fl.dataset.fill); if (x) planForm(x); return; }
     const bl = e.target.closest("[data-bilan]"); if (bl) { const x = state.sessions.find((y) => y.id === bl.dataset.bilan); if (x) bilanForm(x, closeModal); return; }
     const s = e.target.closest("[data-session]"); if (s) { const x = state.sessions.find((y) => y.id === s.dataset.session); if (x) sessionView(x); return; }
-    const pl = e.target.closest("[data-player]"); if (pl) { const tm = state.teams.find((x) => x.id === pl.dataset.pteam); const pp = tm && (tm.players || [])[Number(pl.dataset.player)]; if (pp) playerView(tm, pp); return; }
+    const pl = e.target.closest("[data-player]"); if (pl) { const tm = state.teams.find((x) => x.id === pl.dataset.pteam); const pp = tm && (tm.players || [])[Number(pl.dataset.player)]; if (pp) {
+      const k = tm.id + "|" + norm(pName(pp)), top = pl.getBoundingClientRect().top; state.plRow = state.plRow === k ? "" : k; render();
+      // La ligne touchée reste sous le doigt, même si un volet plus haut vient de se refermer
+      const el = $(`[data-player="${pl.dataset.player}"][data-pteam="${CSS.escape(tm.id)}"]`); if (el) { window.scrollBy(0, el.getBoundingClientRect().top - top); el.focus({ preventScroll: true }); }
+    } return; }
+    const pd = e.target.closest("[data-pdocs]"); if (pd) { docSheet(pd.dataset.pteam, pd.dataset.pdocs); return; }
     const ar = e.target.closest("[data-archive]"); if (ar) { const x = state.teams.find((y) => y.id === ar.dataset.archive); if (x) seasonForm(x); return; }
     const sn = e.target.closest("[data-season]"); if (sn) { seasonView(sn.dataset.season); return; }
     const t = e.target.closest("[data-team]"); if (t) { teamForm(state.teams.find((x) => x.id === t.dataset.team)); return; }
