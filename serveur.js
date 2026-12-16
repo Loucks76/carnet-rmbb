@@ -72,11 +72,11 @@
   R.profils = async () => { const { data, error } = await sb.from("profils").select("uid,role,adm,n,tm,login").order("n"); if (error) throw error; return data; };
   R.acces = async (body) => { const { data, error } = await sb.functions.invoke("acces", { body }); if (error) { let m = ""; try { m = (await error.context.json()).error; } catch {} throw { msg: m || "l'opération a échoué, réessaie" }; } return data; };
   R.motDePasse = async (p) => check(await sb.auth.updateUser({ password: p }));
-  // Accueil par le nom : l'administrateur qui quitte reste connecté sur son appareil ; l'accueil affiche son nom.
-  // { uid, n, p: en pause, s: jetons mis de côté quand une autre personne se connecte sur le même appareil }
+  // Accueil par le nom : l'appareil de l'administrateur retient son nom ({ uid, n, login }) ; son code est demandé à chaque ouverture.
   const moi = (v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem("carnet:moi") || "null"); if (v) localStorage.setItem("carnet:moi", JSON.stringify(v)); else localStorage.removeItem("carnet:moi"); } catch {} return null; };
-  const jetons = async () => { const { data } = await sb.auth.getSession(); const x = data.session; return x ? { uid: x.user.id, s: { access_token: x.access_token, refresh_token: x.refresh_token } } : null; };
-  R.sortir = async () => { if (R.me && R.me.adm) { moi({ uid: R.me.uid, n: R.me.n, p: true }); return location.reload(); } try { localStorage.removeItem("carnet:joueuse"); } catch {} try { await sb.auth.signOut({ scope: "local" }); } catch {} location.reload(); };
+  // Vrai tant que l'onglet reste ouvert : recharger la page ne redemande pas le code
+  const ouvert = (v) => { try { if (v === undefined) return sessionStorage.getItem("carnet:ouvert"); if (v) sessionStorage.setItem("carnet:ouvert", v); else sessionStorage.removeItem("carnet:ouvert"); } catch {} return null; };
+  R.sortir = async () => { ouvert(""); try { localStorage.removeItem("carnet:joueuse"); } catch {} try { await sb.auth.signOut({ scope: "local" }); } catch {} location.reload(); };
   // Reprise d'une sauvegarde : envoi des fichiers puis des données
   R.reprendre = async (file, say) => {
     const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer), files = new Map(), td = new TextDecoder(); let o = 0;
@@ -93,31 +93,35 @@
 
   // ---------- connexion ----------
   let EN = false; try { EN = localStorage.getItem("carnet:langue") === "en"; } catch {}
-  const L = (fr, en) => (EN ? en : fr), slug = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim().replace(/[^a-z0-9]+/g, ".").replace(/^\.|\.$/g, "");
-  function accueil(m, msg) {
+  const L = (fr, en) => (EN ? en : fr), slug = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "");
+  const raison = (error) => error.status === 429 ? L("Trop d'essais. Patiente quelques minutes.", "Too many attempts. Wait a few minutes.") : error.status === 400 ? L("Identifiant ou code incorrect.", "Wrong user name or code.") : L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network.");
+  async function entrer(email, password) { const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) return error; const { data } = await sb.auth.getSession(); ouvert(data.session ? data.session.user.id : ""); start(); return null; }
+  function accueil(m) {
     document.getElementById("login")?.remove(); const d = document.createElement("div"); d.className = "lock"; d.id = "login";
-    d.innerHTML = `<div class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${L("Bienvenue", "Welcome")}</h2>
-      <div class="error" ${msg ? "" : "hidden"} role="alert">${esc(msg || "")}</div>
-      <button type="button" class="btn primary" id="lg-moi">${esc(m.n)}</button><button type="button" class="btn" id="lg-autre" style="width:100%;justify-content:center">${L("Autre personne", "Someone else")}</button>
-      <button type="button" class="btn" id="lg-oubli" style="border:0;background:transparent;font-weight:500">${L("Oublier mon nom sur cet appareil", "Forget my name on this device")}</button></div>`;
+    d.innerHTML = `<form class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${L("Bienvenue", "Welcome")}</h2>
+      <button type="button" class="btn primary" id="lg-moi">${esc(m.n)}</button>
+      <div id="lg-code" hidden style="width:100%"><input type="text" autocomplete="username" value="${esc(m.login)}" hidden><div class="field"><label for="lg-p">${L("Code", "Code")}</label><input id="lg-p" type="password" autocomplete="current-password"></div></div>
+      <div class="error" hidden role="alert"></div><button class="btn primary" id="lg-go" hidden>${L("Entrer", "Sign in")}</button>
+      <button type="button" class="btn" id="lg-autre" style="width:100%;justify-content:center">${L("Autre personne", "Someone else")}</button>
+      <button type="button" class="btn" id="lg-oubli" style="border:0;background:transparent;font-weight:500">${L("Oublier mon nom sur cet appareil", "Forget my name on this device")}</button></form>`;
     document.body.appendChild(d); document.documentElement.lang = EN ? "en" : "fr";
-    // Remet la connexion mise de côté ; false = plus valable, null = pas de réseau
-    const reprise = async () => { if (!m.s) { const { data, error } = await sb.auth.getSession(); return data.session ? true : error && !(error.status >= 400 && error.status < 500) ? null : false; } const { error } = await sb.auth.setSession(m.s); if (!error) { moi({ ...m, s: undefined }); m = moi(); return true; } return error.status >= 400 && error.status < 500 ? false : null; };
-    d.querySelector("#lg-moi").onclick = async (e) => {
-      e.target.disabled = true; let r = null; try { r = await reprise(); } catch {}
-      if (r === null) return accueil(m, L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."));
-      moi(r ? { ...m, p: false } : null); if (r) start(); else login(L("Ta connexion a expiré. Entre ton identifiant et ton code une fois.", "Your session has expired. Sign in once."));
+    const f = d.querySelector("form"), q = (x) => d.querySelector(x), err = q(".error");
+    q("#lg-moi").onclick = () => { const h = document.createElement("strong"); h.textContent = m.n; h.style.fontSize = "1.15rem"; q("#lg-moi").replaceWith(h); q("#lg-code").hidden = false; q("#lg-go").hidden = false; q("#lg-p").focus(); };
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const b = q("#lg-go"), p = q("#lg-p").value; if (!p) return; b.disabled = true; err.hidden = true;
+      const error = await entrer(m.login, p); if (!error) return;
+      b.disabled = false; err.hidden = false; err.textContent = error.status === 400 ? L("Code incorrect.", "Wrong code.") : raison(error); q("#lg-p").select();
     };
-    d.querySelector("#lg-autre").onclick = () => login();
-    d.querySelector("#lg-oubli").onclick = async (e) => {
+    q("#lg-autre").onclick = () => login();
+    q("#lg-oubli").onclick = async (e) => {
       const b = e.target; if (!b.dataset.ok) { b.dataset.ok = "1"; b.textContent = L("Confirmer ?", "Confirm?"); return; }
-      b.disabled = true; try { if (await reprise()) await sb.auth.signOut({ scope: "local" }); } catch {} moi(null); login();
+      b.disabled = true; try { await sb.auth.signOut({ scope: "local" }); } catch {} moi(null); ouvert(""); login();
     };
   }
   function login(msg) {
     document.getElementById("login")?.remove(); const d = document.createElement("div"); d.className = "lock"; d.id = "login";
     d.innerHTML = `<form class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${L("Bienvenue", "Welcome")}</h2>
-      <div class="field"><label for="lg-n">${L("Identifiant", "User name")}</label><input id="lg-n" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${L("prénom.nom", "first.last")}"></div>
+      <div class="field"><label for="lg-n">${L("Identifiant", "User name")}</label><input id="lg-n" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${L("ex. : dmarie", "e.g. dmarie")}"><div class="sub" style="margin:4px 0 0">${L("Première lettre du nom, puis prénom. Marie Dupont : dmarie", "First letter of your last name, then your first name. Marie Dupont: dmarie")}</div></div>
       <div class="field"><label for="lg-p">${L("Code", "Code")}</label><input id="lg-p" type="password" autocomplete="current-password"></div>
       <div class="error" ${msg ? "" : "hidden"} role="alert">${esc(msg || "")}</div><button class="btn primary">${L("Entrer", "Sign in")}</button>
       <div class="sub" style="margin:0">${L("Code oublié ? Demande-en un nouveau à ton coach.", "Forgot your code? Ask your coach for a new one.")}</div>
@@ -128,19 +132,18 @@
     const f = d.querySelector("form"), err = d.querySelector(".error");
     f.onsubmit = async (e) => {
       e.preventDefault(); const b = f.querySelector(".primary"), n = f.querySelector("#lg-n").value.trim(), p = f.querySelector("#lg-p").value; if (!n || !p) return; b.disabled = true;
-      const m = moi(), avant = m && !m.s ? await jetons().catch(() => null) : null;
-      const { error } = await sb.auth.signInWithPassword({ email: n.includes("@") ? n.toLowerCase() : slug(n) + "@" + C.domaine, password: p });
-      if (error) { b.disabled = false; err.hidden = false; err.textContent = error.status === 429 ? L("Trop d'essais. Patiente quelques minutes.", "Too many attempts. Wait a few minutes.") : error.status === 400 ? L("Identifiant ou code incorrect.", "Wrong user name or code.") : L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."); return; }
-      if (m) { const ici = await jetons().catch(() => null), soi = ici && ici.uid === m.uid; moi({ ...m, p: false, s: soi ? undefined : m.s || (avant && avant.uid === m.uid ? avant.s : undefined) }); }
-      start();
+      const error = await entrer(n.includes("@") ? n.toLowerCase() : slug(n) + "@" + C.domaine, p);
+      if (error) { b.disabled = false; err.hidden = false; err.textContent = raison(error); }
     };
   }
   async function start() {
-    const m = moi(); if (m && m.p) return accueil(m);
-    const { data } = await sb.auth.getSession(); if (!data.session) return m && m.s ? accueil(m) : login();
-    const { data: p, error } = await sb.from("profils").select("uid,role,adm,n,tm,login").eq("uid", data.session.user.id).maybeSingle();
+    const m = moi()?.login ? moi() : moi(null), { data } = await sb.auth.getSession(), u = data.session && data.session.user;
+    if (!u) return m ? accueil(m) : login();
+    if (m && m.uid === u.id && ouvert() !== u.id) return accueil(m);
+    const { data: p, error } = await sb.from("profils").select("uid,role,adm,n,tm,login").eq("uid", u.id).maybeSingle();
     if (error) return login(L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."));
     if (!p) { await sb.auth.signOut({ scope: "local" }); return login(L("Ce compte n'a pas encore d'accès au carnet.", "This account has no access yet.")); }
+    if (p.adm) { const x = { uid: p.uid, n: p.n, login: u.email }; moi(x); if (ouvert() !== u.id) return accueil(x); }
     R.me = p; document.getElementById("login")?.remove(); live();
     const a = document.createElement("script"); a.textContent = document.getElementById("app").textContent; document.body.appendChild(a);
   }
