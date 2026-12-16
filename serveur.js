@@ -69,6 +69,27 @@
   R.retirer = async (id) => { check(await sb.rpc("retirer", { p_fichier: id })); try { await assets.delete(id); } catch {} refresh("codes/docs/items", 0); };
   R.telephone = async (t) => { check(await sb.rpc("mon_telephone", { p_tel: t })); refresh("codes/tel/items", 0); };
 
+  // ---------- notifications ----------
+  const notif = async (body) => { const { data, error } = await sb.functions.invoke("notif", { body }); if (error) { let m = ""; try { m = (await error.context.json()).error; } catch {} throw { msg: m }; } return data; };
+  const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const pret = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const abo = async () => { const r = await navigator.serviceWorker.getRegistration(); return r ? r.pushManager.getSubscription() : null; };
+  const inscrire = (x) => { const j = x.toJSON(); return notif({ action: "abonner", endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }); };
+  R.notif = {
+    // "on" activées, "off" à activer, "refus" bloquées dans les réglages, "ios" carnet à mettre sur l'écran d'accueil, "non" impossible ici
+    async etat() { if (!pret()) return iOS ? "ios" : "non"; if (Notification.permission === "denied") return "refus"; try { return Notification.permission === "granted" && (await abo()) ? "on" : "off"; } catch { return "non"; } },
+    async activer() {
+      if ((await Notification.requestPermission()) !== "granted") return this.etat();
+      await navigator.serviceWorker.register("sw.js"); const r = await navigator.serviceWorker.ready, { cle } = await notif({ action: "cle" });
+      const k = Uint8Array.from(atob(cle.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0)); let x = await r.pushManager.getSubscription();
+      if (!x) x = await r.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: k });
+      try { await inscrire(x); } catch (e) { try { await x.unsubscribe(); } catch {} throw e; } return "on";
+    },
+    async couper() { const x = pret() && (await abo()); if (!x) return; try { await notif({ action: "desabonner", endpoint: x.endpoint }); } finally { await x.unsubscribe(); } },
+    async rappeler() { if (pret() && Notification.permission === "granted") { const x = await abo(); if (x) await inscrire(x); } },
+    essai: () => notif({ action: "essai" }), actives: (tm) => notif({ action: "etat", tm }).then((d) => d.actives), envoyer: (o) => notif({ action: "envoyer", ...o }).then((d) => d.recues),
+  };
+
   // ---------- comptes ----------
   R.profils = async () => { const { data, error } = await sb.from("profils").select("uid,role,adm,n,tm,login").order("n"); if (error) throw error; return data; };
   R.acces = async (body) => { const { data, error } = await sb.functions.invoke("acces", { body }); if (error) { let m = ""; try { m = (await error.context.json()).error; } catch {} throw { msg: m || "l'opération a échoué, réessaie" }; } return data; };
@@ -83,7 +104,7 @@
   const moi = (v) => { try { if (v === undefined) return JSON.parse(localStorage.getItem("carnet:moi") || "null"); if (v) localStorage.setItem("carnet:moi", JSON.stringify(v)); else localStorage.removeItem("carnet:moi"); } catch {} return null; };
   // Vrai tant que l'onglet reste ouvert : recharger la page ne redemande pas le code
   const ouvert = (v) => { try { if (v === undefined) return sessionStorage.getItem("carnet:ouvert"); if (v) sessionStorage.setItem("carnet:ouvert", v); else sessionStorage.removeItem("carnet:ouvert"); } catch {} return null; };
-  R.sortir = async () => { ouvert(""); try { localStorage.removeItem("carnet:joueuse"); } catch {} try { await sb.auth.signOut({ scope: "local" }); } catch {} location.reload(); };
+  R.sortir = async () => { ouvert(""); if (R.me && R.me.role === "joueuse") try { await R.notif.couper(); } catch {} try { localStorage.removeItem("carnet:joueuse"); } catch {} try { await sb.auth.signOut({ scope: "local" }); } catch {} location.reload(); };
   // Reprise d'une sauvegarde : envoi des fichiers puis des données
   R.reprendre = async (file, say) => {
     const buf = new Uint8Array(await file.arrayBuffer()), dv = new DataView(buf.buffer), files = new Map(), td = new TextDecoder(); let o = 0;
@@ -171,7 +192,7 @@
     if (error) return portail(L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."));
     if (!p) { await sb.auth.signOut({ scope: "local" }); return portail(L("Ce compte n'a pas encore d'accès au carnet.", "This account has no access yet.")); }
     if (p.adm) { const x = { uid: p.uid, n: p.n, login: u.email }; moi(x); if (ouvert() !== u.id) return portail(); }
-    R.me = p; R.espace = esp; document.getElementById("login")?.remove(); live();
+    R.me = p; R.espace = esp; document.getElementById("login")?.remove(); live(); R.notif.rappeler().catch(() => {});
     const a = document.createElement("script"); a.textContent = document.getElementById("app").textContent; document.body.appendChild(a);
   }
   start();
