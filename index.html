@@ -62,6 +62,7 @@ h1 span { color: var(--accent); }
 @media (max-width: 479px) { .hd-r .today { display: none; } }
 .code-box.login { text-align: center; align-items: center; } .code-box.login .field, .code-box.login .btn.primary { width: 100%; text-align: left; } .code-box.login .btn.primary { text-align: center; } .code-box.login img { object-fit: contain; }
 [data-rdvbox], #wk-import, #wk-match, [data-space="x"] { display: none !important; }
+.code-box.login .btn.esp { min-height: 64px; font-size: 1.15rem; } .code-box.login .btn.esp-j { background: var(--court); color: var(--bg); border-color: var(--court); }
 .lang { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); padding: 3px; gap: 3px; }
 .lang button { border: 0; background: transparent; border-radius: 999px; padding: 8px 16px; min-height: 40px; font-weight: 600; font-size: .92rem; }
 .lang button[aria-pressed="true"] { background: var(--court); color: var(--bg); }
@@ -6936,7 +6937,7 @@ const b = e.target.querySelector("[type=submit]"); b.disabled = true;
     const asStaff = () => {
       if (state.role === "staff") return;
       if (state.role === "joueuse") state.ready = false;
-      state.role = "staff"; state.space = "staff";
+      state.role = "staff"; state.space = window.RMBB.espace === "joueuses" ? "joueuses" : "staff";
       for (const col of ["sessions", "drills"]) store.subscribe(col, (rows) => {
         setRows(col, rows); subs[col] = true;
         staffReady();

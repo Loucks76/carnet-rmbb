@@ -104,13 +104,27 @@
   const choixLangue = (d, suite) => d.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { EN = b.dataset.l === "en"; try { localStorage.setItem("carnet:langue", EN ? "en" : "fr"); } catch {} suite(); }));
   const raison = (e) => { const mn = Math.max(1, Math.ceil((e.attente || 60) / 60)); return e.status === 429 ? L(`Trop d'essais. Réessaie dans ${mn} min.`, `Too many attempts. Try again in ${mn} min.`) : e.status === 400 ? L("Identifiant ou code incorrect.", "Wrong user name or code.") : L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."); };
   async function entrer(id, code) { try { await brancher(await entree({ action: "entrer", id, code })); } catch (e) { return e && e.status !== undefined ? e : { status: 0 }; } const { data } = await sb.auth.getSession(); ouvert(data.session ? data.session.user.id : ""); start(); return null; }
+  // Page d'accueil : choix de l'espace, puis identification. Le compte décide de ce qu'on voit, pas le bouton touché.
+  let esp = "";
+  const titre = () => esp === "joueuses" ? L("Espace joueuses", "Player space") : L("Espace staff", "Staff space");
+  function portail(msg) {
+    document.getElementById("login")?.remove(); const d = document.createElement("div"); d.className = "lock"; d.id = "login"; esp = "";
+    d.innerHTML = `<div class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${L("Bienvenue", "Welcome")}</h2><div class="sub" style="margin:0">${L("Choisis ton espace.", "Choose your space.")}</div>
+      <div class="error" ${msg ? "" : "hidden"} role="alert">${esc(msg || "")}</div>
+      <button type="button" class="btn primary esp" data-esp="staff">${L("Espace staff", "Staff space")}</button><button type="button" class="btn primary esp esp-j" data-esp="joueuses">${L("Espace joueuses", "Player space")}</button>
+      ${langues()}</div>`;
+    document.body.appendChild(d); document.documentElement.lang = EN ? "en" : "fr";
+    choixLangue(d, () => portail(msg));
+    d.querySelectorAll("[data-esp]").forEach((b) => (b.onclick = () => { esp = b.dataset.esp; const m = moi(); if (m && m.login) accueil(m); else login(); }));
+  }
   function accueil(m, saisie) {
     document.getElementById("login")?.remove(); const d = document.createElement("div"); d.className = "lock"; d.id = "login";
-    d.innerHTML = `<form class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${L("Bienvenue", "Welcome")}</h2>
+    d.innerHTML = `<form class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${titre()}</h2>
       <button type="button" class="btn primary" id="lg-moi">${esc(m.n)}</button>
       <div id="lg-code" hidden style="width:100%"><input type="text" autocomplete="username" value="${esc(m.login)}" hidden><div class="field"><label for="lg-p">${L("Code", "Code")}</label><input id="lg-p" type="password" autocomplete="current-password"></div></div>
       <div class="error" hidden role="alert"></div><button class="btn primary" id="lg-go" hidden>${L("Entrer", "Sign in")}</button>
       <button type="button" class="btn" id="lg-autre" style="width:100%;justify-content:center">${L("Autre personne", "Someone else")}</button>
+      <button type="button" class="btn" id="lg-ret" style="width:100%;justify-content:center">${L("← Accueil", "← Home")}</button>
       ${langues()}
       <button type="button" class="btn" id="lg-oubli" style="border:0;background:transparent;font-weight:500">${L("Oublier mon nom sur cet appareil", "Forget my name on this device")}</button></form>`;
     document.body.appendChild(d); document.documentElement.lang = EN ? "en" : "fr";
@@ -124,23 +138,23 @@
       const error = await entrer(m.login, p); if (!error) return;
       b.disabled = false; err.hidden = false; err.textContent = error.status === 400 ? L("Code incorrect.", "Wrong code.") : raison(error); q("#lg-p").select();
     };
-    q("#lg-autre").onclick = () => login();
+    q("#lg-autre").onclick = () => login(); q("#lg-ret").onclick = () => portail();
     q("#lg-oubli").onclick = async (e) => {
       const b = e.target; if (!b.dataset.ok) { b.dataset.ok = "1"; b.textContent = L("Confirmer ?", "Confirm?"); return; }
-      b.disabled = true; try { await sb.auth.signOut({ scope: "local" }); } catch {} moi(null); ouvert(""); login();
+      b.disabled = true; try { await sb.auth.signOut({ scope: "local" }); } catch {} moi(null); ouvert(""); portail();
     };
   }
   function login(msg) {
     document.getElementById("login")?.remove(); const d = document.createElement("div"); d.className = "lock"; d.id = "login";
-    d.innerHTML = `<form class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${L("Bienvenue", "Welcome")}</h2>
+    d.innerHTML = `<form class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${titre()}</h2>
       <div class="field"><label for="lg-n">${L("Identifiant", "User name")}</label><input id="lg-n" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${L("ex. : dmarie", "e.g. dmarie")}"><div class="sub" style="margin:4px 0 0">${L("Première lettre du nom, puis prénom. Marie Dupont : dmarie", "First letter of your last name, then your first name. Marie Dupont: dmarie")}</div></div>
       <div class="field"><label for="lg-p">${L("Code", "Code")}</label><input id="lg-p" type="password" autocomplete="current-password"></div>
       <div class="error" ${msg ? "" : "hidden"} role="alert">${esc(msg || "")}</div><button class="btn primary">${L("Entrer", "Sign in")}</button>
       <div class="sub" style="margin:0">${L("Code oublié ? Demande-en un nouveau à ton coach.", "Forgot your code? Ask your coach for a new one.")}</div>
-      ${langues()}${moi() ? `<button type="button" class="btn" id="lg-ret" style="width:100%;justify-content:center">${L("Retour", "Back")}</button>` : ""}</form>`;
+      <button type="button" class="btn" id="lg-ret" style="width:100%;justify-content:center">${L("← Accueil", "← Home")}</button>${langues()}</form>`;
     document.body.appendChild(d); document.documentElement.lang = EN ? "en" : "fr";
     choixLangue(d, () => login());
-    if (d.querySelector("#lg-ret")) d.querySelector("#lg-ret").onclick = () => accueil(moi());
+    d.querySelector("#lg-ret").onclick = () => portail();
     const f = d.querySelector("form"), err = d.querySelector(".error");
     f.onsubmit = async (e) => {
       e.preventDefault(); const b = f.querySelector(".primary"), n = f.querySelector("#lg-n").value.trim(), p = f.querySelector("#lg-p").value; if (!n || !p) return; b.disabled = true;
@@ -150,13 +164,13 @@
   }
   async function start() {
     const m = moi()?.login ? moi() : moi(null), { data } = await sb.auth.getSession(), u = data.session && data.session.user;
-    if (!u) return m ? accueil(m) : login();
-    if (m && m.uid === u.id && ouvert() !== u.id) return accueil(m);
+    if (!u) return portail();
+    if (m && m.uid === u.id && ouvert() !== u.id) return portail();
     const { data: p, error } = await sb.from("profils").select("uid,role,adm,n,tm,login").eq("uid", u.id).maybeSingle();
-    if (error) return login(L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."));
-    if (!p) { await sb.auth.signOut({ scope: "local" }); return login(L("Ce compte n'a pas encore d'accès au carnet.", "This account has no access yet.")); }
-    if (p.adm) { const x = { uid: p.uid, n: p.n, login: u.email }; moi(x); if (ouvert() !== u.id) return accueil(x); }
-    R.me = p; document.getElementById("login")?.remove(); live();
+    if (error) return portail(L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network."));
+    if (!p) { await sb.auth.signOut({ scope: "local" }); return portail(L("Ce compte n'a pas encore d'accès au carnet.", "This account has no access yet.")); }
+    if (p.adm) { const x = { uid: p.uid, n: p.n, login: u.email }; moi(x); if (ouvert() !== u.id) return portail(); }
+    R.me = p; R.espace = esp; document.getElementById("login")?.remove(); live();
     const a = document.createElement("script"); a.textContent = document.getElementById("app").textContent; document.body.appendChild(a);
   }
   start();
