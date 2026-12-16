@@ -94,19 +94,25 @@
   // ---------- connexion ----------
   let EN = false; try { EN = localStorage.getItem("carnet:langue") === "en"; } catch {}
   const L = (fr, en) => (EN ? en : fr), slug = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim().replace(/[^a-z0-9]+/g, "");
+  const langues = () => `<div class="lang" role="group" aria-label="Langue / Language"><button type="button" data-l="fr" lang="fr" aria-pressed="${!EN}">Français</button><button type="button" data-l="en" lang="en" aria-pressed="${EN}">English</button></div>`;
+  const choixLangue = (d, suite) => d.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { EN = b.dataset.l === "en"; try { localStorage.setItem("carnet:langue", EN ? "en" : "fr"); } catch {} suite(); }));
   const raison = (error) => error.status === 429 ? L("Trop d'essais. Patiente quelques minutes.", "Too many attempts. Wait a few minutes.") : error.status === 400 ? L("Identifiant ou code incorrect.", "Wrong user name or code.") : L("Connexion impossible. Vérifie ton réseau.", "Unable to connect. Check your network.");
   async function entrer(email, password) { const { error } = await sb.auth.signInWithPassword({ email, password }); if (error) return error; const { data } = await sb.auth.getSession(); ouvert(data.session ? data.session.user.id : ""); start(); return null; }
-  function accueil(m) {
+  function accueil(m, saisie) {
     document.getElementById("login")?.remove(); const d = document.createElement("div"); d.className = "lock"; d.id = "login";
     d.innerHTML = `<form class="code-box login"><img src="${esc(window.RMBB_LOGO || "")}" alt="Logo du club" width="130" height="130"><h2>${L("Bienvenue", "Welcome")}</h2>
       <button type="button" class="btn primary" id="lg-moi">${esc(m.n)}</button>
       <div id="lg-code" hidden style="width:100%"><input type="text" autocomplete="username" value="${esc(m.login)}" hidden><div class="field"><label for="lg-p">${L("Code", "Code")}</label><input id="lg-p" type="password" autocomplete="current-password"></div></div>
       <div class="error" hidden role="alert"></div><button class="btn primary" id="lg-go" hidden>${L("Entrer", "Sign in")}</button>
       <button type="button" class="btn" id="lg-autre" style="width:100%;justify-content:center">${L("Autre personne", "Someone else")}</button>
+      ${langues()}
       <button type="button" class="btn" id="lg-oubli" style="border:0;background:transparent;font-weight:500">${L("Oublier mon nom sur cet appareil", "Forget my name on this device")}</button></form>`;
     document.body.appendChild(d); document.documentElement.lang = EN ? "en" : "fr";
     const f = d.querySelector("form"), q = (x) => d.querySelector(x), err = q(".error");
     q("#lg-moi").onclick = () => { const h = document.createElement("strong"); h.textContent = m.n; h.style.fontSize = "1.15rem"; q("#lg-moi").replaceWith(h); q("#lg-code").hidden = false; q("#lg-go").hidden = false; q("#lg-p").focus(); };
+    // Changer de langue garde le code en cours de saisie
+    choixLangue(d, () => accueil(m, q("#lg-moi") ? undefined : q("#lg-p").value));
+    if (saisie !== undefined) { q("#lg-moi").click(); q("#lg-p").value = saisie; }
     f.onsubmit = async (e) => {
       e.preventDefault(); const b = q("#lg-go"), p = q("#lg-p").value; if (!p) return; b.disabled = true; err.hidden = true;
       const error = await entrer(m.login, p); if (!error) return;
@@ -125,9 +131,9 @@
       <div class="field"><label for="lg-p">${L("Code", "Code")}</label><input id="lg-p" type="password" autocomplete="current-password"></div>
       <div class="error" ${msg ? "" : "hidden"} role="alert">${esc(msg || "")}</div><button class="btn primary">${L("Entrer", "Sign in")}</button>
       <div class="sub" style="margin:0">${L("Code oublié ? Demande-en un nouveau à ton coach.", "Forgot your code? Ask your coach for a new one.")}</div>
-      <div class="lang"><button type="button" data-l="fr" aria-pressed="${!EN}">Français</button><button type="button" data-l="en" aria-pressed="${EN}">English</button></div>${moi() ? `<button type="button" class="btn" id="lg-ret" style="width:100%;justify-content:center">${L("Retour", "Back")}</button>` : ""}</form>`;
+      ${langues()}${moi() ? `<button type="button" class="btn" id="lg-ret" style="width:100%;justify-content:center">${L("Retour", "Back")}</button>` : ""}</form>`;
     document.body.appendChild(d); document.documentElement.lang = EN ? "en" : "fr";
-    d.querySelectorAll("[data-l]").forEach((b) => (b.onclick = () => { EN = b.dataset.l === "en"; try { localStorage.setItem("carnet:langue", EN ? "en" : "fr"); } catch {} login(); }));
+    choixLangue(d, () => login());
     if (d.querySelector("#lg-ret")) d.querySelector("#lg-ret").onclick = () => accueil(moi());
     const f = d.querySelector("form"), err = d.querySelector(".error");
     f.onsubmit = async (e) => {
